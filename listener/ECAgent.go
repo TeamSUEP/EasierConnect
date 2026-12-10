@@ -381,9 +381,9 @@ func checkPort() {
 
 	for index, port := range Ports {
 		ln, err := net.Listen("tcp", fmt.Sprintf(":%v", port))
-		ln.Close()
-
+		// Listen returns a nil listener on error, so close it only on success.
 		if err == nil {
+			ln.Close()
 			ECAgentPort = port
 			break
 		}
