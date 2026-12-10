@@ -383,7 +383,7 @@ func generateServerCert() (string, string, error) {
 	if err != nil {
 		return "", "", fmt.Errorf("encode ECAgent certificate: %w", err)
 	}
-	certPEM := buffer.Bytes()
+	certPEM := append([]byte(nil), buffer.Bytes()...)
 	buffer.Reset()
 
 	certPrivKey := x509.MarshalPKCS1PrivateKey(privateKey)
