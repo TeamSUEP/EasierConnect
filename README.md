@@ -34,6 +34,12 @@
 
 目前正常情况下运行基本稳定, 性能对比官方客户端无明显下降, 但仍需在不同使用场景下的更多测试.
 
+### Firefox ECAgent certificate
+
+In ECAgent mode, the local HTTPS certificate and private key are created once and reused from the user's config directory (`$XDG_CONFIG_HOME/EasierConnect` or `~/.config/EasierConnect` on Linux). On first use, Firefox opens the local ECAgent URL and asks you to accept its self-signed certificate. Choose the permanent exception option; subsequent starts reuse the same certificate. If the certificate files are removed or the ECAgent port changes, Firefox may ask again.
+
+The private key is stored as `ecagent.key` with owner-only permissions. The ECAgent HTTPS server binds to `127.0.0.1`.
+
 
 Complete: 
 - [x] Web login & binary protocol reimplement

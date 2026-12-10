@@ -7,13 +7,16 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
 	"math/big"
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	REGEXP "regexp"
 	"runtime"
 	"strconv"
@@ -305,70 +308,101 @@ func initRegExp() {
 
 /*
 *
-Create the cert which server uses
+Load or create the persistent certificate used by the local ECAgent server.
 */
-func generateServerCert() (string, string) {
-	privateKey, err := rsa.GenerateKey(rand.Reader, 1024)
+func generateServerCert() (string, string, error) {
+	configDir, err := os.UserConfigDir()
 	if err != nil {
-		log.Fatal(err)
+		return "", "", fmt.Errorf("find user config directory: %w", err)
+	}
+
+	configDir = filepath.Join(configDir, "EasierConnect")
+	if err := os.MkdirAll(configDir, 0700); err != nil {
+		return "", "", fmt.Errorf("create ECAgent config directory: %w", err)
+	}
+	if err := os.Chmod(configDir, 0700); err != nil {
+		return "", "", fmt.Errorf("secure ECAgent config directory permissions: %w", err)
+	}
+
+	certPath := filepath.Join(configDir, "ecagent.crt")
+	keyPath := filepath.Join(configDir, "ecagent.key")
+	_, certErr := os.Stat(certPath)
+	_, keyErr := os.Stat(keyPath)
+	certExists := certErr == nil
+	keyExists := keyErr == nil
+	if certErr != nil && !os.IsNotExist(certErr) {
+		return "", "", fmt.Errorf("check ECAgent certificate: %w", certErr)
+	}
+	if keyErr != nil && !os.IsNotExist(keyErr) {
+		return "", "", fmt.Errorf("check ECAgent private key: %w", keyErr)
+	}
+
+	if certExists != keyExists {
+		return "", "", fmt.Errorf("incomplete ECAgent certificate pair in %s; remove both ecagent.crt and ecagent.key to regenerate it", configDir)
+	}
+	if certExists {
+		if _, err := tls.LoadX509KeyPair(certPath, keyPath); err != nil {
+			return "", "", fmt.Errorf("load persistent ECAgent certificate (remove both ecagent.crt and ecagent.key to regenerate and trust it again): %w", err)
+		}
+		if err := os.Chmod(keyPath, 0600); err != nil {
+			return "", "", fmt.Errorf("secure ECAgent private key permissions: %w", err)
+		}
+		return certPath, keyPath, nil
+	}
+
+	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return "", "", fmt.Errorf("generate ECAgent private key: %w", err)
+	}
+	serialLimit := new(big.Int).Lsh(big.NewInt(1), 128)
+	serialNumber, err := rand.Int(rand.Reader, serialLimit)
+	if err != nil {
+		return "", "", fmt.Errorf("generate ECAgent certificate serial number: %w", err)
 	}
 
 	x509temple := x509.Certificate{
-		SerialNumber: big.NewInt(1),
-		NotBefore:    time.UnixMilli(0),
-		NotAfter:     time.Now().Add(time.Hour * 24 * 365),
+		SerialNumber: serialNumber,
+		Subject:      pkix.Name{CommonName: "EasierConnect local ECAgent"},
+		NotBefore:    time.Now().Add(-5 * time.Minute),
+		NotAfter:     time.Now().AddDate(10, 0, 0),
 
-		KeyUsage:              x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		KeyUsage:              x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
 
-		IsCA:        true,
+		IsCA:        false,
 		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
 	}
 	cert, err := x509.CreateCertificate(rand.Reader, &x509temple, &x509temple, &privateKey.PublicKey, privateKey)
 	if err != nil {
-		panic(err)
+		return "", "", fmt.Errorf("create ECAgent certificate: %w", err)
 	}
 
 	buffer := &bytes.Buffer{}
 	err = pem.Encode(buffer, &pem.Block{Type: "CERTIFICATE", Bytes: cert})
 	if err != nil {
-		panic(err)
+		return "", "", fmt.Errorf("encode ECAgent certificate: %w", err)
 	}
-	certStr := buffer.String()
+	certPEM := buffer.Bytes()
 	buffer.Reset()
 
 	certPrivKey := x509.MarshalPKCS1PrivateKey(privateKey)
 
 	err = pem.Encode(buffer, &pem.Block{Type: "RSA PRIVATE KEY", Bytes: certPrivKey})
 	if err != nil {
-		panic(err)
+		return "", "", fmt.Errorf("encode ECAgent private key: %w", err)
 	}
-	key := buffer.String()
+	keyPEM := buffer.Bytes()
 
-	return certStr, key
-}
-
-// TODO:: Move to utils\FileUtils.go
-func createTempFile(fileNamePattern, data string) *os.File {
-	f, err := os.CreateTemp("", fileNamePattern)
-	if err != nil {
-		log.Fatal(err)
+	if err := os.WriteFile(keyPath, keyPEM, 0600); err != nil {
+		return "", "", fmt.Errorf("save ECAgent private key: %w", err)
+	}
+	if err := os.WriteFile(certPath, certPEM, 0644); err != nil {
+		_ = os.Remove(keyPath)
+		return "", "", fmt.Errorf("save ECAgent certificate: %w", err)
 	}
 
-	defer func(f *os.File) {
-		err := f.Close()
-		if err != nil {
-			panic(err)
-		}
-	}(f)
-
-	_, err = f.Write([]byte(data))
-	if err != nil {
-		panic(err)
-	}
-
-	return f
+	return certPath, keyPath, nil
 }
 
 func checkPort() {
@@ -380,7 +414,7 @@ func checkPort() {
 	log.Printf("Checking available port...")
 
 	for index, port := range Ports {
-		ln, err := net.Listen("tcp", fmt.Sprintf(":%v", port))
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%v", port))
 		// Listen returns a nil listener on error, so close it only on success.
 		if err == nil {
 			ln.Close()
@@ -402,9 +436,11 @@ func StartECAgent() {
 	initRegExp()
 	generateKey()
 
-	cert, key := generateServerCert()
-	certFile := createTempFile("ECAgent-*.crt", cert)
-	keyFile := createTempFile("ECAgent-*.key", key)
+	certFile, keyFile, err := generateServerCert()
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("ECAgent certificate: %s (trust this certificate permanently in Firefox once)", certFile)
 
 	go func() {
 		<-time.After(500 * time.Millisecond)
@@ -433,7 +469,7 @@ func StartECAgent() {
 
 	//TODO:: Handle port in use error
 	http.HandleFunc("/ECAgent/", HelloServer)
-	if err := http.ListenAndServeTLS(fmt.Sprintf(":%v", ECAgentPort), certFile.Name(), keyFile.Name(), nil); err != nil {
+	if err := http.ListenAndServeTLS(fmt.Sprintf("127.0.0.1:%v", ECAgentPort), certFile, keyFile, nil); err != nil {
 		log.Fatal("ListenAndServe: ", err)
 	}
 }
