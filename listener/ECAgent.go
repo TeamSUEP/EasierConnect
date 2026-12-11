@@ -15,10 +15,8 @@ import (
 	"math/big"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	REGEXP "regexp"
-	"runtime"
 	"strconv"
 	"time"
 
@@ -440,32 +438,10 @@ func StartECAgent() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("ECAgent certificate: %s (trust this certificate permanently in Firefox once)", certFile)
-
-	go func() {
-		<-time.After(500 * time.Millisecond)
-		url := fmt.Sprintf("https://127.0.0.1:%v/ECAgent/", ECAgentPort)
-
-		switch runtime.GOOS {
-		case "windows":
-			err := exec.Command("cmd", "/c", "start", url).Run()
-			if err != nil {
-				panic(err)
-			}
-		case "darwin":
-			err := exec.Command("open", url).Run()
-			if err != nil {
-				panic(err)
-			}
-		default:
-			err := exec.Command("xdg-open", url).Run()
-			if err != nil {
-				panic(err)
-			}
-		}
-	}()
-
-	log.Printf(fmt.Sprintf("ECAgent is Listening on %v. (EXPERIMENT)\n", ECAgentPort))
+	url := fmt.Sprintf("https://127.0.0.1:%v/ECAgent/", ECAgentPort)
+	log.Printf("ECAgent certificate: %s", certFile)
+	log.Printf("ECAgent URL: %s (open manually in Firefox only for first-time certificate trust)", url)
+	log.Printf("ECAgent is listening on %s. (EXPERIMENT)", url)
 
 	//TODO:: Handle port in use error
 	http.HandleFunc("/ECAgent/", HelloServer)

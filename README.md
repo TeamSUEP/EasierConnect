@@ -36,7 +36,7 @@
 
 ### Firefox ECAgent certificate
 
-In ECAgent mode, the local HTTPS certificate and private key are created once and reused from the user's config directory (`$XDG_CONFIG_HOME/EasierConnect` or `~/.config/EasierConnect` on Linux). On first use, Firefox opens the local ECAgent URL and asks you to accept its self-signed certificate. Choose the permanent exception option; subsequent starts reuse the same certificate. If the certificate files are removed or the ECAgent port changes, Firefox may ask again.
+In ECAgent mode, the local HTTPS certificate and private key are created once and reused from the user's config directory (`$XDG_CONFIG_HOME/EasierConnect` or `~/.config/EasierConnect` on Linux). EasierConnect does not open a browser automatically. On first use, while ECAgent is running, open the local URL printed in the log in Firefox and accept its self-signed certificate permanently. After that, visit the ARP portal as usual; you do not need to open the local URL on each start. If the certificate files are removed or the ECAgent port changes, Firefox may ask again.
 
 The private key is stored as `ecagent.key` with owner-only permissions. The ECAgent HTTPS server binds to `127.0.0.1`.
 
